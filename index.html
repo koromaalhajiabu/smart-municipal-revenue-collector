@@ -253,7 +253,13 @@
   .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   .badge-synced { background: rgba(52,211,153,0.12); color: #6ee7b7; }
   .badge-pending { background: rgba(251,191,36,0.12); color: #fcd34d; }
+  .badge-rejected { background: rgba(248,113,113,0.12); color: #fca5a5; }
   .empty { text-align: center; color: var(--muted); padding: 36px; }
+  .mini-btn { padding: 6px 10px; font-size: 12px; }
+  .revenue-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin-bottom: 18px; }
+  .revenue-tile { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 12px; padding: 14px 16px; }
+  .revenue-tile .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .revenue-tile .value { font-size: 20px; font-weight: 700; margin-top: 4px; }
 
   /* ---------- Modals ---------- */
   .modal-overlay {
@@ -335,6 +341,7 @@
     <button id="installBtn" class="btn btn-install hidden" onclick="installApp()">Install app</button>
     <div class="segmented" role="tablist">
       <button class="active" onclick="switchView('collector', this)">Collector</button>
+      <button onclick="switchView('efile', this)">e-Filing</button>
       <button onclick="switchView('admin', this)">Admin</button>
     </div>
   </div>
@@ -457,6 +464,88 @@
     </form>
     <div id="handoverMsg" class="error"></div>
   </div>
+  </section>
+
+  <!-- ================= E-FILING VIEW (ratepayer self-service) ================= -->
+  <section id="efileView" class="view-section">
+    <div class="card narrow">
+      <div class="card-head" style="margin-bottom:6px;">
+        <div>
+          <h2>File your levy online</h2>
+          <div class="card-sub" style="margin:4px 0 0;">Look up your taxpayer ID, declare the period you're paying for and how you paid. A council officer confirms it against the mobile money account or cash handed in.</div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="efSearchQuery">Taxpayer ID</label>
+        <div class="search-row">
+          <input type="text" id="efSearchQuery" placeholder="e.g. TP-0402">
+          <button type="button" class="btn-solid" onclick="efSearchTaxpayer()">Find</button>
+        </div>
+        <div id="efSearchMsg" class="muted" style="margin-top:8px;"></div>
+      </div>
+
+      <div id="efTaxpayerInfo" class="taxpayer-info hidden">
+        <div class="biz" id="efInfoBusiness"></div>
+        <div class="meta" id="efInfoZone"></div>
+        <span class="rate" id="efInfoRate"></span>
+      </div>
+
+      <form id="efileForm" class="hidden">
+        <div class="form-group">
+          <label for="efPeriod">Levy period</label>
+          <input type="month" id="efPeriod" required>
+        </div>
+        <div class="form-group">
+          <label for="efLevyType">Levy type</label>
+          <select id="efLevyType">
+            <option value="Market levy">Market levy</option>
+            <option value="Stall rent">Stall rent</option>
+            <option value="Business licence">Business licence</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="efAmount">Amount declared</label>
+          <div class="amount-wrap">
+            <span class="prefix">Le</span>
+            <input type="number" id="efAmount" min="1" step="1" required placeholder="0">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="efMethod">How did you pay?</label>
+          <select id="efMethod" onchange="efToggleReference()">
+            <option value="Orange Money">Orange Money</option>
+            <option value="Africell Money">Africell Money</option>
+            <option value="Cash">Cash (paid at a council office)</option>
+          </select>
+        </div>
+        <div id="efReferenceGroup" class="form-group">
+          <label for="efMomoRef">Mobile money reference</label>
+          <input type="text" id="efMomoRef" placeholder="From your SMS receipt">
+          <div class="reference-hint">Letters and digits, at least 6 characters.</div>
+        </div>
+        <div class="form-group">
+          <label for="efFilerName">Your name</label>
+          <input type="text" id="efFilerName" required>
+        </div>
+        <div class="form-group">
+          <label for="efFilerPhone">Your phone number (optional)</label>
+          <input type="tel" id="efFilerPhone" placeholder="076 000 000">
+        </div>
+        <div id="efFormError" class="error"></div>
+        <button type="submit" id="efSubmitBtn" class="btn-primary">Submit filing</button>
+      </form>
+    </div>
+
+    <div class="card narrow" style="margin-top:18px;">
+      <div class="card-head">
+        <div>
+          <h2>Your filings</h2>
+          <div class="card-sub" style="margin:4px 0 0;">Status of filings submitted for this taxpayer ID.</div>
+        </div>
+      </div>
+      <div id="efFilingsList" class="muted">Look up a taxpayer ID above to see its filing history.</div>
+    </div>
   </section>
 
   <!-- ================= ADMIN VIEW ================= -->
@@ -689,6 +778,104 @@
       </form>
       <div id="paymentAccountsMsg" class="error"></div>
     </div>
+
+    <div class="card" style="margin-top:22px;">
+      <div class="card-head">
+        <div>
+          <h2>Consolidated revenue account</h2>
+          <div class="card-sub" style="margin:4px 0 0;">Every channel reconciled into one total &mdash; field cash, mobile money and confirmed online filings.</div>
+        </div>
+      </div>
+      <div class="revenue-grid" id="revenueGrid"></div>
+    </div>
+
+    <div class="card" style="margin-top:22px;">
+      <div class="card-head">
+        <div>
+          <h2>Online e-Filings awaiting review</h2>
+          <div class="card-sub" style="margin:4px 0 0;">Confirm a filing once the mobile money payment or cash has been verified. Confirming adds it to the municipal transaction ledger above.</div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Taxpayer</th><th>Business</th><th>Period</th><th>Levy</th><th>Amount</th><th>Method</th><th>Reference</th><th>Filed by</th><th>Filed</th><th></th></tr>
+          </thead>
+          <tbody id="efilingsAdminBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:22px;">
+      <div class="card-head">
+        <div>
+          <h2>Levy rate book (valuation)</h2>
+          <div class="card-sub" style="margin:4px 0 0;">The council's published rates by zone, category and size. Add a rate, then apply it to a taxpayer in one click.</div>
+        </div>
+      </div>
+      <form id="addLevyRuleForm" class="toolbar" style="align-items:flex-end;">
+        <div class="form-group">
+          <label for="lrZone">Zone</label>
+          <input type="text" id="lrZone" required>
+        </div>
+        <div class="form-group">
+          <label for="lrCategory">Category</label>
+          <input type="text" id="lrCategory" placeholder="Market stall" required>
+        </div>
+        <div class="form-group">
+          <label for="lrSize">Size band</label>
+          <select id="lrSize">
+            <option>Small</option>
+            <option selected>Standard</option>
+            <option>Large</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="lrRate">Rate (Le)</label>
+          <input type="number" id="lrRate" min="0" step="1" required>
+        </div>
+        <div class="form-group">
+          <label for="lrNotes">Notes</label>
+          <input type="text" id="lrNotes">
+        </div>
+        <button type="submit" class="btn-solid" style="height:44px;">Add rate</button>
+      </form>
+      <div id="addLevyRuleMsg" class="error"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Zone</th><th>Category</th><th>Size</th><th>Rate</th><th>Notes</th><th></th></tr></thead>
+          <tbody id="levyRulesBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card-head" style="margin-top:22px;">
+        <div><h2 style="font-size:16px;">Apply a rate to a taxpayer</h2></div>
+      </div>
+      <form id="applyLevyRuleForm" class="toolbar" style="align-items:flex-end;">
+        <div class="form-group">
+          <label for="arZone">Zone</label>
+          <select id="arZone" onchange="refreshValuationOptions()"></select>
+        </div>
+        <div class="form-group">
+          <label for="arCategory">Category</label>
+          <select id="arCategory" onchange="refreshValuationOptions()"></select>
+        </div>
+        <div class="form-group">
+          <label for="arSize">Size band</label>
+          <select id="arSize" onchange="refreshValuationOptions()"></select>
+        </div>
+        <div class="form-group">
+          <label>Published rate</label>
+          <div id="arRatePreview" class="taxpayer-info" style="padding:10px 14px;">Add a rate above first.</div>
+        </div>
+        <div class="form-group">
+          <label for="arTaxpayerId">Taxpayer ID</label>
+          <input type="text" id="arTaxpayerId" placeholder="TP-0402" required>
+        </div>
+        <button type="submit" class="btn-solid" style="height:44px;">Apply to taxpayer</button>
+      </form>
+      <div id="applyLevyRuleMsg" class="error"></div>
+    </div>
   </section>
 </main>
 
@@ -868,14 +1055,23 @@ function switchView(view, btn) {
   activateView(view, btn);
 }
 
+function viewSectionId(view) {
+  return view === 'admin' ? 'adminView' : view === 'efile' ? 'efileView' : 'collectorView';
+}
+
 function activateView(view, btn) {
   document.querySelectorAll('.view-section').forEach(el => el.classList.remove('active'));
   document.querySelectorAll('.segmented button').forEach(el => el.classList.remove('active'));
-  $(view === 'admin' ? 'adminView' : 'collectorView').classList.add('active');
+  $(viewSectionId(view)).classList.add('active');
   const tabs = document.querySelectorAll('.segmented button');
-  const target = btn || tabs[view === 'admin' ? 1 : 0];
+  const tabIndex = view === 'admin' ? 2 : view === 'efile' ? 1 : 0;
+  const target = btn || tabs[tabIndex];
   if (target) target.classList.add('active');
-  if (view === 'admin') { renderAdmin(); loadServerLedger(); loadCollectors(); loadHandovers(); loadPaymentAccounts(state.adminToken); }
+  if (view === 'admin') {
+    renderAdmin(); loadServerLedger(); loadCollectors(); loadHandovers(); loadPaymentAccounts(state.adminToken);
+    loadEfilingsAdmin(); loadLevyRules(); loadRevenueSummary();
+  }
+  if (view === 'efile') { syncEfilings(); }
 }
 
 function openAdminGate() {
@@ -1155,6 +1351,422 @@ async function syncPending(manual) {
 
 window.addEventListener('online', () => syncPending(false));
 window.addEventListener('offline', updateConnectionPill);
+
+/* ================================================================
+   E-FILING (ratepayer self-service)
+   Offline-first, same pattern as field collections: queued in
+   localStorage, uploaded with the anon key once a connection is back
+   (there is no collector sign-in here), reconciled by an admin.
+   ================================================================ */
+const EF_QUEUE_KEY = 'smc_efiling_queue';
+let efQueue = readStore(EF_QUEUE_KEY, []);
+function persistEfQueue() { writeStore(EF_QUEUE_KEY, efQueue); }
+
+async function efSearchTaxpayer() {
+  const id = $('efSearchQuery').value.trim();
+  $('efSearchMsg').textContent = '';
+  $('efTaxpayerInfo').classList.add('hidden');
+  $('efileForm').classList.add('hidden');
+  state.efSelected = null;
+  $('efFilingsList').textContent = 'Look up a taxpayer ID above to see its filing history.';
+  if (!id) { $('efSearchMsg').textContent = 'Enter a taxpayer ID.'; return; }
+  if (!navigator.onLine) { $('efSearchMsg').textContent = 'You need a connection to look up a taxpayer ID.'; return; }
+  $('efSearchMsg').textContent = 'Looking up…';
+  try {
+    const res = await fetch(CONFIG.supabaseUrl + '/rest/v1/rpc/efiling_lookup_taxpayer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + CONFIG.apiKey },
+      body: JSON.stringify({ p_taxpayer_id: id })
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = await res.json();
+    if (!rows.length) { $('efSearchMsg').textContent = 'No taxpayer found with that ID.'; return; }
+    const row = rows[0];
+    state.efSelected = { id: row.id, business: row.business, zone: row.zone, rate: Number(row.standard_rate) };
+    $('efSearchMsg').textContent = '';
+    $('efInfoBusiness').textContent = state.efSelected.business;
+    $('efInfoZone').textContent = 'Zone · ' + state.efSelected.zone;
+    $('efInfoRate').textContent = 'Standard rate ' + fmt(state.efSelected.rate);
+    $('efTaxpayerInfo').classList.remove('hidden');
+    $('efileForm').classList.remove('hidden');
+    $('efAmount').value = state.efSelected.rate || '';
+    $('efPeriod').value = new Date().toISOString().slice(0, 7);
+    efToggleReference();
+    efShowError('');
+    efLoadFilings(state.efSelected.id);
+  } catch (err) {
+    $('efSearchMsg').textContent = 'Could not reach the server. Try again.';
+  }
+}
+
+function efToggleReference() {
+  const isCash = $('efMethod').value === 'Cash';
+  $('efReferenceGroup').classList.toggle('hidden', isCash);
+  if (isCash) $('efMomoRef').value = '';
+}
+
+function efShowError(msg) { $('efFormError').textContent = msg; }
+
+function efStatusBadge(status) {
+  if (status === 'CONFIRMED') return '<span class="badge badge-synced">Confirmed</span>';
+  if (status === 'REJECTED') return '<span class="badge badge-rejected">Rejected</span>';
+  return '<span class="badge badge-pending">Pending review</span>';
+}
+
+async function efLoadFilings(taxpayerId) {
+  const list = $('efFilingsList');
+  list.textContent = 'Loading…';
+  let serverRows = [];
+  if (navigator.onLine) {
+    try {
+      const res = await fetch(CONFIG.supabaseUrl + '/rest/v1/rpc/efiling_list_by_taxpayer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + CONFIG.apiKey },
+        body: JSON.stringify({ p_taxpayer_id: taxpayerId })
+      });
+      if (res.ok) serverRows = await res.json();
+    } catch (err) { /* fall back to local only */ }
+  }
+  const localOnly = efQueue.filter(f => f.taxpayerId === taxpayerId && f.syncStatus === 'pending');
+  const rows = localOnly.map(f => ({
+    period: f.period, declared_amount: f.declaredAmount, payment_method: f.method,
+    status: 'PENDING', review_notes: '', created_at: f.createdAt, _local: true
+  })).concat(serverRows);
+  if (!rows.length) { list.textContent = 'No filings yet for this taxpayer ID.'; return; }
+  list.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Period</th><th>Amount</th><th>Method</th><th>Status</th><th>Filed</th></tr></thead><tbody>' +
+    rows.map(r => `<tr>
+      <td>${esc(r.period)}</td>
+      <td>${fmt(r.declared_amount)}</td>
+      <td>${esc(r.payment_method)}</td>
+      <td>${efStatusBadge(r.status)}${r._local ? ' <span class="muted">(saved on this device)</span>' : ''}${r.status === 'REJECTED' && r.review_notes ? ' <span class="muted">· ' + esc(r.review_notes) + '</span>' : ''}</td>
+      <td>${esc(fmtDateTime(r.created_at))}</td>
+    </tr>`).join('') + '</tbody></table></div>';
+}
+
+$('efileForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  efShowError('');
+  if (!state.efSelected) return efShowError('Look up a taxpayer ID above first.');
+
+  const amount = Math.round(Number($('efAmount').value));
+  if (!(amount > 0)) return efShowError('Enter an amount greater than zero.');
+  if (amount > 100000000) return efShowError('Amount looks too large. Please check it.');
+
+  const period = $('efPeriod').value;
+  if (!period) return efShowError('Choose the period you are filing for.');
+
+  const method = $('efMethod').value;
+  const ref = $('efMomoRef').value.trim().toUpperCase();
+  if (method !== 'Cash' && !/^[A-Z0-9-]{6,}$/.test(ref)) {
+    return efShowError('Enter the mobile money reference from your SMS receipt (at least 6 letters or digits).');
+  }
+  if (method !== 'Cash' && efQueue.some(f => f.method === method && f.reference === ref)) {
+    return efShowError('This mobile money reference has already been filed.');
+  }
+
+  const filerName = $('efFilerName').value.trim();
+  if (!filerName) return efShowError('Enter your name.');
+
+  $('efSubmitBtn').disabled = true;
+  const filing = {
+    id: uid(),
+    taxpayerId: state.efSelected.id,
+    business: state.efSelected.business,
+    zone: state.efSelected.zone,
+    levy: $('efLevyType').value,
+    period,
+    declaredAmount: amount,
+    method,
+    reference: method === 'Cash' ? '' : ref,
+    filerName,
+    filerPhone: $('efFilerPhone').value.trim(),
+    createdAt: new Date().toISOString(),
+    syncStatus: 'pending'
+  };
+  efQueue.unshift(filing);
+  persistEfQueue();
+  $('efileForm').reset();
+  $('efSubmitBtn').disabled = false;
+  efToggleReference();
+  efLoadFilings(state.efSelected.id);
+  alert(navigator.onLine
+    ? 'Filing submitted. A council officer will confirm it once the payment is verified.'
+    : 'Filing saved on this device. It will upload automatically once you are back online.');
+  syncEfilings();
+});
+
+async function syncEfilings() {
+  const pending = efQueue.filter(f => f.syncStatus === 'pending');
+  if (!pending.length || !navigator.onLine) return;
+  for (const f of pending.slice().reverse()) { // upload oldest first
+    try {
+      const res = await fetch(CONFIG.supabaseUrl + '/rest/v1/e_filings', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + CONFIG.apiKey,
+          Prefer: 'resolution=ignore-duplicates,return=minimal'
+        },
+        body: JSON.stringify({
+          id: f.id, taxpayer_id: f.taxpayerId, business: f.business, zone: f.zone,
+          levy: f.levy, period: f.period, declared_amount: f.declaredAmount,
+          payment_method: f.method, reference: f.reference,
+          filer_name: f.filerName, filer_phone: f.filerPhone, created_at: f.createdAt
+        })
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      f.syncStatus = 'synced';
+    } catch (err) {
+      break; // stop here and retry on the next opportunity
+    }
+  }
+  efQueue = efQueue.filter(f => f.syncStatus === 'pending'); // synced ones now live server-side only
+  persistEfQueue();
+}
+window.addEventListener('online', () => syncEfilings());
+
+/* ================================================================
+   ADMIN: online e-Filings review queue
+   ================================================================ */
+async function loadEfilingsAdmin() {
+  if (!state.adminToken) return;
+  try {
+    const res = await fetch(CONFIG.supabaseUrl + '/rest/v1/e_filings?select=*&status=eq.PENDING&order=created_at.asc&limit=200', {
+      headers: { apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken }
+    });
+    if (res.status === 401) return adminSessionEnded();
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    state.efilingsPending = await res.json();
+    renderEfilingsAdmin();
+  } catch (err) {
+    // keep showing the last list
+  }
+}
+
+function renderEfilingsAdmin() {
+  const rows = state.efilingsPending || [];
+  $('efilingsAdminBody').innerHTML = rows.length ? rows.map(r => `
+    <tr>
+      <td>${esc(r.taxpayer_id)}</td>
+      <td>${esc(r.business)}</td>
+      <td>${esc(r.period)}</td>
+      <td>${esc(r.levy)}</td>
+      <td>${fmt(r.declared_amount)}</td>
+      <td>${esc(r.payment_method)}</td>
+      <td>${esc(r.reference || '—')}</td>
+      <td>${esc(r.filer_name)}${r.filer_phone ? ' · ' + esc(r.filer_phone) : ''}</td>
+      <td>${esc(fmtDateTime(r.created_at))}</td>
+      <td>
+        <button class="btn btn-solid mini-btn" onclick="confirmEfiling('${r.id}')">Confirm</button>
+        <button class="btn mini-btn" onclick="rejectEfiling('${r.id}')">Reject</button>
+      </td>
+    </tr>`).join('') : '<tr><td colspan="10" class="empty">No online filings are waiting for review.</td></tr>';
+}
+
+async function confirmEfiling(id) {
+  const row = (state.efilingsPending || []).find(r => r.id === id);
+  if (!row) return;
+  if (!confirm('Confirm this filing? It will be added to the municipal transaction ledger as a payment from the online e-Filing channel.')) return;
+  try {
+    const txId = uid();
+    const txRes = await fetch(CONFIG.supabaseUrl + '/rest/v1/transactions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken, Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        id: txId,
+        receipt_number: 'SLMC-EF-' + new Date().getFullYear() + '-' + String(row.id).replace(/-/g, '').slice(0, 8).toUpperCase(),
+        taxpayer_id: row.taxpayer_id, business: row.business, zone: row.zone, stall: '-', owner: '',
+        collector_id: 'ONLINE', levy: row.levy, amount: row.declared_amount,
+        payment_method: row.payment_method, reference: row.reference, created_at: row.created_at
+      })
+    });
+    if (!txRes.ok) throw new Error('HTTP ' + txRes.status);
+    const efRes = await fetch(CONFIG.supabaseUrl + '/rest/v1/e_filings?id=eq.' + encodeURIComponent(id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken, Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'CONFIRMED', transaction_id: txId, reviewed_at: new Date().toISOString() })
+    });
+    if (!efRes.ok) throw new Error('HTTP ' + efRes.status);
+    loadEfilingsAdmin();
+    loadServerLedger();
+    loadRevenueSummary();
+  } catch (err) {
+    alert('Could not confirm this filing. Check your connection and try again.');
+  }
+}
+
+async function rejectEfiling(id) {
+  const notes = prompt('Reason for rejecting this filing (shown to the ratepayer):', '');
+  if (notes === null) return;
+  try {
+    const res = await fetch(CONFIG.supabaseUrl + '/rest/v1/e_filings?id=eq.' + encodeURIComponent(id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken, Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'REJECTED', review_notes: notes, reviewed_at: new Date().toISOString() })
+    });
+    if (res.status === 401) return adminSessionEnded();
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    loadEfilingsAdmin();
+  } catch (err) {
+    alert('Could not reject this filing. Check your connection and try again.');
+  }
+}
+
+/* ================================================================
+   ADMIN: local valuation (levy rate book)
+   ================================================================ */
+async function loadLevyRules() {
+  if (!state.adminToken) return;
+  try {
+    const res = await fetch(CONFIG.supabaseUrl + '/rest/v1/levy_rate_rules?select=*&active=eq.true&order=zone.asc,category.asc,size_band.asc', {
+      headers: { apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken }
+    });
+    if (res.status === 401) return adminSessionEnded();
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    state.levyRules = await res.json();
+    renderLevyRules();
+  } catch (err) {
+    // keep showing the last list
+  }
+}
+
+function fillSelect(id, values) {
+  const sel = $(id);
+  const current = sel.value;
+  sel.innerHTML = values.length ? values.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('') : '<option value="">—</option>';
+  if (values.includes(current)) sel.value = current;
+}
+
+function renderLevyRules() {
+  const rows = state.levyRules || [];
+  $('levyRulesBody').innerHTML = rows.length ? rows.map(r => `
+    <tr>
+      <td>${esc(r.zone)}</td>
+      <td>${esc(r.category)}</td>
+      <td>${esc(r.size_band)}</td>
+      <td>${fmt(r.base_rate)}</td>
+      <td>${esc(r.notes || '—')}</td>
+      <td><button class="btn mini-btn" onclick="removeLevyRule('${r.id}')">Remove</button></td>
+    </tr>`).join('') : '<tr><td colspan="6" class="empty">No rates published yet.</td></tr>';
+
+  fillSelect('arZone', [...new Set(rows.map(r => r.zone))]);
+  fillSelect('arCategory', [...new Set(rows.map(r => r.category))]);
+  fillSelect('arSize', [...new Set(rows.map(r => r.size_band))]);
+  refreshValuationOptions();
+}
+
+function refreshValuationOptions() {
+  const zone = $('arZone').value, category = $('arCategory').value, size = $('arSize').value;
+  const match = (state.levyRules || []).find(r => r.zone === zone && r.category === category && r.size_band === size);
+  $('arRatePreview').textContent = match ? fmt(match.base_rate) : 'No published rate for this combination yet.';
+  state.valuationMatch = match || null;
+}
+
+$('addLevyRuleForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const msg = $('addLevyRuleMsg');
+  msg.textContent = '';
+  const rate = Number($('lrRate').value);
+  if (!($('lrZone').value.trim() && $('lrCategory').value.trim() && rate >= 0)) {
+    msg.textContent = 'Fill in zone, category and a valid rate.';
+    return;
+  }
+  try {
+    const res = await fetch(CONFIG.supabaseUrl + '/rest/v1/levy_rate_rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken, Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        id: uid(), zone: $('lrZone').value.trim(), category: $('lrCategory').value.trim(),
+        size_band: $('lrSize').value, base_rate: rate, notes: $('lrNotes').value.trim()
+      })
+    });
+    if (res.status === 401) return adminSessionEnded();
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    $('addLevyRuleForm').reset();
+    loadLevyRules();
+  } catch (err) {
+    msg.textContent = 'Could not save this rate. One may already exist for that zone, category and size.';
+  }
+});
+
+async function removeLevyRule(id) {
+  if (!confirm('Remove this published rate?')) return;
+  try {
+    const res = await fetch(CONFIG.supabaseUrl + '/rest/v1/levy_rate_rules?id=eq.' + encodeURIComponent(id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken, Prefer: 'return=minimal' },
+      body: JSON.stringify({ active: false })
+    });
+    if (res.status === 401) return adminSessionEnded();
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    loadLevyRules();
+  } catch (err) {
+    alert('Could not remove this rate.');
+  }
+}
+
+$('applyLevyRuleForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const msg = $('applyLevyRuleMsg');
+  msg.textContent = '';
+  if (!state.valuationMatch) {
+    msg.textContent = 'No published rate for this zone, category and size yet — add one above first.';
+    return;
+  }
+  const taxpayerId = $('arTaxpayerId').value.trim();
+  if (!taxpayerId) { msg.textContent = 'Enter the taxpayer ID.'; return; }
+  try {
+    const res = await fetch(CONFIG.supabaseUrl + '/rest/v1/taxpayers?id=eq.' + encodeURIComponent(taxpayerId), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken, Prefer: 'return=minimal,count=exact' },
+      body: JSON.stringify({ standard_rate: state.valuationMatch.base_rate })
+    });
+    if (res.status === 401) return adminSessionEnded();
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const count = res.headers.get('content-range');
+    if (count && count.endsWith('/0')) { msg.textContent = 'No taxpayer found with that ID.'; return; }
+    $('arTaxpayerId').value = '';
+    alert('Standard rate for ' + taxpayerId + ' set to ' + fmt(state.valuationMatch.base_rate) + '.');
+  } catch (err) {
+    msg.textContent = 'Could not update that taxpayer. Check the ID and try again.';
+  }
+});
+
+/* ================================================================
+   ADMIN: consolidated revenue account
+   ================================================================ */
+async function loadRevenueSummary() {
+  if (!state.adminToken) return;
+  try {
+    const res = await fetch(CONFIG.supabaseUrl + '/rest/v1/council_revenue_summary?select=*&limit=500', {
+      headers: { apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken }
+    });
+    if (res.status === 401) return adminSessionEnded();
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    state.revenueSummary = await res.json();
+    renderRevenueSummary();
+  } catch (err) {
+    // keep showing the last figures
+  }
+}
+
+function renderRevenueSummary() {
+  const rows = state.revenueSummary || [];
+  const totalAll = rows.reduce((s, r) => s + Number(r.total_amount), 0);
+  const byChannel = {};
+  let onlineTotal = 0;
+  rows.forEach(r => {
+    byChannel[r.channel] = (byChannel[r.channel] || 0) + Number(r.total_amount);
+    if (r.is_self_filed) onlineTotal += Number(r.total_amount);
+  });
+  const tiles = [
+    { label: 'Council-wide total', value: fmt(totalAll) },
+    { label: 'Cash', value: fmt(byChannel['Cash'] || 0) },
+    { label: 'Orange Money', value: fmt(byChannel['Orange Money'] || 0) },
+    { label: 'Africell Money', value: fmt(byChannel['Africell Money'] || 0) },
+    { label: 'Self-filed online', value: fmt(onlineTotal) }
+  ];
+  $('revenueGrid').innerHTML = tiles.map(t => `<div class="revenue-tile"><div class="label">${esc(t.label)}</div><div class="value">${t.value}</div></div>`).join('');
+}
 
 /* ---------- Server connection (Supabase) ---------- */
 function sourceRows() { return state.serverRows || state.ledger; }
