@@ -4,8 +4,10 @@ Field levy collection app for Freetown City Council. Installable on Android and 
 
 Three views, scaled to a council rather than a national revenue authority:
 - **Collector** — field officers record a levy payment against a taxpayer.
-- **e-Filing** — a ratepayer looks up their taxpayer ID and self-files a levy period online, declaring how they paid (Orange Money, Africell Money or cash), offline-first in the same way as the collector view. An admin confirms a filing once the payment is verified, which posts it to the ledger under the `ONLINE` channel.
-- **Admin** — the ledger, collectors, taxpayers, cash handovers, payment accounts, the online e-Filing review queue, a local levy rate book (valuation by zone/category/size), and a consolidated revenue account that reconciles every channel into one total.
+- **e-Filing** — a ratepayer looks up their taxpayer ID and self-files a levy period online, declaring how they paid (Orange Money, Africell Money or cash), offline-first in the same way as the collector view. An admin confirms a filing once the payment is verified, which posts it to the ledger under the `ONLINE` channel. This screen also shows a public transparency dashboard (aggregate totals only, no personal data) so any resident can see what the council has collected.
+- **Admin** — the ledger, collectors, taxpayers, cash handovers, payment accounts, a consolidated revenue account, mobile money statement reconciliation, arrears, the online e-Filing review queue, and a local levy rate book (valuation by zone/category/size).
+
+A ratepayer without a smartphone can also file by dialling a USSD short code once the council registers one with a telco or aggregator (see `supabase/functions/ussd-gateway`), and gets an SMS the moment their filing is confirmed or rejected (see `supabase/functions/send-pending-notifications`) once the council's own SMS provider keys are set.
 
 ## Files
 - `index.html`: the app (collector, e-Filing and admin views)
@@ -26,6 +28,17 @@ Designed by Alhaji Abu Koroma
 
 ## Database
 The Supabase schema lives in `supabase/migrations/` and is applied in filename order. Beyond the original taxpayers/collectors/transactions/admins schema, see:
-- `20261204220000_municipal_efiling_valuation_revenue_account.sql`: `e_filings` (ratepayer self-filing, reconciled into `transactions` on admin confirmation via an `ONLINE` pseudo-collector), `levy_rate_rules` (the local valuation rate book), and the `council_revenue_summary` view (the consolidated revenue account). The e-Filing screen is anonymous, so it reads taxpayer data only through two narrow `SECURITY DEFINER` functions (`efiling_lookup_taxpayer`, `efiling_list_by_taxpayer`) rather than the locked-down `taxpayers` table directly.
+- `20261204220000_municipal_efiling_valuation_revenue_account.sql`: `e_filings` (ratepayer self-filing, reconciled into `transactions` on admin confirmation via an `ONLINE` pseudo-collector), `levy_rate_rules` (the local valuation rate book), and the `council_revenue_summary` view (the consolidated revenue account, admin-only). The e-Filing screen is anonymous, so it reads taxpayer data only through two narrow `SECURITY DEFINER` functions (`efiling_lookup_taxpayer`, `efiling_list_by_taxpayer`) rather than the locked-down `taxpayers` table directly.
+- `20261204221500_reconciliation_dashboard_notifications.sql`: `momo_statement_imports` / `momo_statement_lines` (mobile money statement reconciliation, admin-only), `public_revenue_overview()` / `public_revenue_by_zone()` (two more `SECURITY DEFINER` functions, deliberately anon-readable — aggregate totals only, never a taxpayer name, phone or reference), `notification_outbox` plus a trigger that queues an SMS the moment an e-Filing is confirmed or rejected.
 
-Note on "integrate with mobile money": field devices and ratepayers still enter the mobile money transaction reference from the SMS receipt (there is no live Orange Money / Africell Money payment-gateway API wired in — that needs real merchant API credentials from each provider). What's new is that the e-Filing and reconciliation flow is now built around that reference end-to-end: a ratepayer declares it themselves, it's deduplicated the same way field collections are, and admin confirmation folds it straight into the one consolidated revenue account.
+Note on "integrate with mobile money": field devices and ratepayers still enter the mobile money transaction reference from the SMS receipt (there is no live Orange Money / Africell Money payment-gateway API wired in — that needs real merchant API credentials from each provider). What's new is that the whole flow is now built around that reference end-to-end: a ratepayer declares it themselves (web or USSD), it's deduplicated the same way field collections are, admin confirmation folds it straight into the one consolidated revenue account, and the statement reconciliation tool cross-checks it against the provider's own settlement export instead of trusting the typed-in reference alone.
+
+## Edge Functions
+`supabase/functions/`:
+- `ussd-gateway` — a feature-phone filing flow over USSD, implementing Africa's Talking's webhook contract (`CON`/`END` responses). Works with any taxpayer ID today in a Supabase SQL console; to go live, register a short code with a telco or USSD aggregator (Africa's Talking is the standard choice in Sierra Leone) and point it at this function's URL. Optionally set the `USSD_WEBHOOK_SECRET` function secret and append `?secret=...` to the registered URL as a basic shared-secret check.
+- `send-pending-notifications` — sends every `PENDING` row in `notification_outbox` as an SMS via Africa's Talking, callable from the admin screen's "Send pending SMS receipts" button. **Needs three Edge Function secrets, set by the council in the Supabase dashboard (Project Settings → Edge Functions → Secrets) — nothing sends until these are real:**
+  - `AT_USERNAME` — the Africa's Talking account/app username
+  - `AT_API_KEY` — the Africa's Talking API key
+  - `AT_SENDER_ID` — optional, an approved sender ID or short code
+  
+  Until those are set, pending messages are marked `FAILED` with a clear reason rather than silently doing nothing. Neither function's code needs to change once the keys are added.

@@ -546,6 +546,22 @@
       </div>
       <div id="efFilingsList" class="muted">Look up a taxpayer ID above to see its filing history.</div>
     </div>
+
+    <div class="card narrow" style="margin-top:18px;">
+      <div class="card-head">
+        <div>
+          <h2>Council revenue at a glance</h2>
+          <div class="card-sub" style="margin:4px 0 0;">Aggregate totals only &mdash; no taxpayer names or personal details.</div>
+        </div>
+      </div>
+      <div class="revenue-grid" id="publicRevenueGrid"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Zone</th><th>Payments</th><th>Total collected</th></tr></thead>
+          <tbody id="publicZoneBody"></tbody>
+        </table>
+      </div>
+    </div>
   </section>
 
   <!-- ================= ADMIN VIEW ================= -->
@@ -787,6 +803,64 @@
         </div>
       </div>
       <div class="revenue-grid" id="revenueGrid"></div>
+      <div class="muted" id="sendNotificationsRow" style="margin-top:4px;">
+        <button type="button" class="btn mini-btn" onclick="sendPendingNotifications()">Send pending SMS receipts</button>
+        <span id="sendNotificationsMsg" style="margin-left:10px;"></span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:22px;">
+      <div class="card-head">
+        <div>
+          <h2>Mobile money statement reconciliation</h2>
+          <div class="card-sub" style="margin:4px 0 0;">Upload the provider's own settlement statement (CSV with date, reference, amount columns) to check it against what was recorded, instead of trusting a typed-in reference alone.</div>
+        </div>
+      </div>
+      <form id="momoImportForm" class="toolbar" style="align-items:flex-end;">
+        <div class="form-group">
+          <label for="momoProvider">Provider</label>
+          <select id="momoProvider">
+            <option>Orange Money</option>
+            <option>Africell Money</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="momoFile">Statement file (CSV)</label>
+          <input type="file" id="momoFile" accept=".csv,text/csv">
+        </div>
+        <button type="submit" class="btn-solid" style="height:44px;">Import &amp; match</button>
+      </form>
+      <div id="momoImportMsg" class="error"></div>
+      <div class="revenue-grid" id="momoImportSummary"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Date</th><th>Reference</th><th>Amount</th><th>Match</th></tr></thead>
+          <tbody id="momoLinesBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:22px;">
+      <div class="card-head">
+        <div>
+          <h2>Arrears</h2>
+          <div class="card-sub" style="margin:4px 0 0;">Taxpayers with no recorded payment or confirmed filing for a given period.</div>
+        </div>
+      </div>
+      <form id="arrearsForm" class="toolbar" style="align-items:flex-end;">
+        <div class="form-group">
+          <label for="arrearsPeriod">Period</label>
+          <input type="month" id="arrearsPeriod">
+        </div>
+        <button type="submit" class="btn-solid" style="height:44px;">Check arrears</button>
+      </form>
+      <div id="arrearsMsg" class="muted"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Taxpayer ID</th><th>Business</th><th>Zone</th><th>Standard rate</th></tr></thead>
+          <tbody id="arrearsBody"></tbody>
+        </table>
+      </div>
     </div>
 
     <div class="card" style="margin-top:22px;">
@@ -1071,7 +1145,7 @@ function activateView(view, btn) {
     renderAdmin(); loadServerLedger(); loadCollectors(); loadHandovers(); loadPaymentAccounts(state.adminToken);
     loadEfilingsAdmin(); loadLevyRules(); loadRevenueSummary();
   }
-  if (view === 'efile') { syncEfilings(); }
+  if (view === 'efile') { syncEfilings(); loadPublicRevenueOverview(); }
 }
 
 function openAdminGate() {
@@ -1766,6 +1840,209 @@ function renderRevenueSummary() {
     { label: 'Self-filed online', value: fmt(onlineTotal) }
   ];
   $('revenueGrid').innerHTML = tiles.map(t => `<div class="revenue-tile"><div class="label">${esc(t.label)}</div><div class="value">${t.value}</div></div>`).join('');
+}
+
+/* ================================================================
+   ADMIN: SMS receipts - manually flush the notification outbox
+   (wire this to a schedule later from the Supabase dashboard if you
+   want it automatic instead of a button press).
+   ================================================================ */
+async function sendPendingNotifications() {
+  if (!state.adminToken) return;
+  const msg = $('sendNotificationsMsg');
+  msg.textContent = 'Sending…';
+  try {
+    const res = await fetch(CONFIG.supabaseUrl + '/functions/v1/send-pending-notifications', {
+      method: 'POST',
+      headers: { apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { msg.textContent = data.error || 'Could not send notifications.'; return; }
+    msg.textContent = 'Sent ' + data.sent + ', failed ' + data.failed + ', skipped ' + data.skipped +
+      ' (no phone on file). Failures are normal until the council’s SMS provider keys are set.';
+  } catch (err) {
+    msg.textContent = 'Could not reach the notification service.';
+  }
+}
+
+/* ================================================================
+   ADMIN: mobile money statement reconciliation
+   ================================================================ */
+function parseMomoCsv(text) {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return [];
+  const delim = lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';
+  const header = lines[0].split(delim).map(h => h.trim().toLowerCase());
+  const col = names => header.findIndex(h => names.some(n => h.includes(n)));
+  const dateCol = col(['date']);
+  const refCol = col(['reference', 'ref', 'transaction id', 'txn']);
+  const amountCol = col(['amount', 'value']);
+  if (refCol === -1 || amountCol === -1) return [];
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cells = lines[i].split(delim).map(c => c.trim().replace(/^"|"$/g, ''));
+    const reference = (cells[refCol] || '').toUpperCase();
+    const amount = Number(String(cells[amountCol] || '').replace(/[^\d.-]/g, ''));
+    if (!reference || !(amount > 0)) continue;
+    rows.push({ date: dateCol > -1 ? cells[dateCol] : '', reference, amount });
+  }
+  return rows;
+}
+
+$('momoImportForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const msg = $('momoImportMsg');
+  msg.textContent = '';
+  const file = $('momoFile').files[0];
+  if (!file) { msg.textContent = 'Choose a CSV file first.'; return; }
+  const provider = $('momoProvider').value;
+  const text = await file.text();
+  const lines = parseMomoCsv(text);
+  if (!lines.length) { msg.textContent = 'Could not find reference and amount columns in that file.'; return; }
+
+  const txByRef = new Map();
+  (state.serverRows || []).filter(t => t.method === provider && t.reference).forEach(t => txByRef.set(String(t.reference).toUpperCase(), t));
+  const efByRef = new Map();
+  (state.efilingsPending || []).filter(f => f.payment_method === provider && f.reference).forEach(f => efByRef.set(String(f.reference).toUpperCase(), f));
+
+  const matchedLines = lines.map(line => {
+    const tx = txByRef.get(line.reference);
+    const ef = !tx && efByRef.get(line.reference);
+    let status = 'UNMATCHED', matchedTransactionId = null, matchedEfilingId = null;
+    if (tx) {
+      status = Math.abs(Number(tx.amount) - line.amount) < 1 ? 'MATCHED' : 'AMOUNT_MISMATCH';
+      matchedTransactionId = tx.id;
+    } else if (ef) {
+      status = Math.abs(Number(ef.declared_amount) - line.amount) < 1 ? 'MATCHED' : 'AMOUNT_MISMATCH';
+      matchedEfilingId = ef.id;
+    }
+    return Object.assign({}, line, { status, matchedTransactionId, matchedEfilingId });
+  });
+
+  const matchedCount = matchedLines.filter(l => l.status === 'MATCHED').length;
+  $('momoImportSummary').innerHTML = [
+    { label: 'Lines in statement', value: String(matchedLines.length) },
+    { label: 'Matched', value: String(matchedCount) },
+    { label: 'Amount mismatch', value: String(matchedLines.filter(l => l.status === 'AMOUNT_MISMATCH').length) },
+    { label: 'Unmatched', value: String(matchedLines.filter(l => l.status === 'UNMATCHED').length) }
+  ].map(t => `<div class="revenue-tile"><div class="label">${esc(t.label)}</div><div class="value">${t.value}</div></div>`).join('');
+
+  $('momoLinesBody').innerHTML = matchedLines.map(l => `
+    <tr>
+      <td>${esc(l.date || '—')}</td>
+      <td>${esc(l.reference)}</td>
+      <td>${fmt(l.amount)}</td>
+      <td>${l.status === 'MATCHED' ? '<span class="badge badge-synced">Matched</span>'
+        : l.status === 'AMOUNT_MISMATCH' ? '<span class="badge badge-pending">Amount mismatch</span>'
+        : '<span class="badge badge-rejected">Unmatched</span>'}</td>
+    </tr>`).join('');
+
+  try {
+    const importId = uid();
+    await fetch(CONFIG.supabaseUrl + '/rest/v1/momo_statement_imports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken, Prefer: 'return=minimal' },
+      body: JSON.stringify({ id: importId, provider, file_name: file.name, line_count: matchedLines.length, matched_count: matchedCount })
+    });
+    await fetch(CONFIG.supabaseUrl + '/rest/v1/momo_statement_lines', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken, Prefer: 'return=minimal' },
+      body: JSON.stringify(matchedLines.map(l => ({
+        id: uid(), import_id: importId,
+        statement_date: /^\d{4}-\d{2}-\d{2}/.test(l.date) ? l.date.slice(0, 10) : null,
+        reference: l.reference, amount: l.amount, match_status: l.status,
+        matched_transaction_id: l.matchedTransactionId, matched_efiling_id: l.matchedEfilingId
+      })))
+    });
+  } catch (err) {
+    msg.textContent = 'Matched locally, but could not save the import record for audit history.';
+  }
+});
+
+/* ================================================================
+   ADMIN: arrears
+   ================================================================ */
+function nextPeriod(period) {
+  const [y, m] = period.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7); // m is already next month's 0-indexed value
+}
+
+$('arrearsForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!state.adminToken) return;
+  const msg = $('arrearsMsg');
+  const body = $('arrearsBody');
+  const period = $('arrearsPeriod').value || new Date().toISOString().slice(0, 7);
+  msg.textContent = 'Checking…';
+  body.innerHTML = '';
+  try {
+    const [taxRes, txRes, efRes] = await Promise.all([
+      fetch(CONFIG.supabaseUrl + '/rest/v1/taxpayers?select=id,business,zone,standard_rate&order=id.asc', {
+        headers: { apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken }
+      }),
+      fetch(CONFIG.supabaseUrl + '/rest/v1/transactions?select=taxpayer_id&created_at=gte.' + period + '-01&created_at=lt.' + nextPeriod(period) + '-01', {
+        headers: { apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken }
+      }),
+      fetch(CONFIG.supabaseUrl + '/rest/v1/e_filings?select=taxpayer_id&period=eq.' + encodeURIComponent(period) + '&status=eq.CONFIRMED', {
+        headers: { apikey: CONFIG.apiKey, Authorization: 'Bearer ' + state.adminToken }
+      })
+    ]);
+    if (res401(taxRes) || res401(txRes) || res401(efRes)) return adminSessionEnded();
+    if (!taxRes.ok || !txRes.ok || !efRes.ok) throw new Error('HTTP error');
+    const taxpayers = await taxRes.json();
+    const paidTx = await txRes.json();
+    const paidEf = await efRes.json();
+    const paidIds = new Set(paidTx.map(t => t.taxpayer_id).concat(paidEf.map(f => f.taxpayer_id)));
+    const arrears = taxpayers.filter(t => !paidIds.has(t.id));
+    msg.textContent = arrears.length + ' of ' + taxpayers.length + ' taxpayers have no recorded payment for ' + period + '.';
+    body.innerHTML = arrears.length ? arrears.map(t => `
+      <tr><td>${esc(t.id)}</td><td>${esc(t.business)}</td><td>${esc(t.zone)}</td><td>${fmt(t.standard_rate)}</td></tr>
+    `).join('') : '<tr><td colspan="4" class="empty">Every taxpayer has a recorded payment for this period.</td></tr>';
+  } catch (err) {
+    msg.textContent = 'Could not check arrears. Check your connection and try again.';
+  }
+});
+function res401(res) { return res.status === 401; }
+
+/* ================================================================
+   PUBLIC: transparency dashboard (shown on the e-Filing screen)
+   ================================================================ */
+async function loadPublicRevenueOverview() {
+  if (!navigator.onLine) return;
+  try {
+    const [overviewRes, zoneRes] = await Promise.all([
+      fetch(CONFIG.supabaseUrl + '/rest/v1/rpc/public_revenue_overview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + CONFIG.apiKey }, body: '{}'
+      }),
+      fetch(CONFIG.supabaseUrl + '/rest/v1/rpc/public_revenue_by_zone', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CONFIG.apiKey, Authorization: 'Bearer ' + CONFIG.apiKey }, body: '{}'
+      })
+    ]);
+    if (overviewRes.ok) {
+      const rows = await overviewRes.json();
+      const thisMonth = new Date().toISOString().slice(0, 7);
+      const monthRows = rows.filter(r => r.month === thisMonth);
+      const totalThisMonth = monthRows.reduce((s, r) => s + Number(r.total_amount), 0);
+      const totalAll = rows.reduce((s, r) => s + Number(r.total_amount), 0);
+      const byChannel = {};
+      monthRows.forEach(r => { byChannel[r.channel] = Number(r.total_amount); });
+      const tiles = [
+        { label: 'Collected this month', value: fmt(totalThisMonth) },
+        { label: 'Collected (last 12 months)', value: fmt(totalAll) },
+        { label: 'Orange Money this month', value: fmt(byChannel['Orange Money'] || 0) },
+        { label: 'Africell Money this month', value: fmt(byChannel['Africell Money'] || 0) }
+      ];
+      $('publicRevenueGrid').innerHTML = tiles.map(t => `<div class="revenue-tile"><div class="label">${esc(t.label)}</div><div class="value">${t.value}</div></div>`).join('');
+    }
+    if (zoneRes.ok) {
+      const zones = await zoneRes.json();
+      $('publicZoneBody').innerHTML = zones.length ? zones.map(z => `
+        <tr><td>${esc(z.zone)}</td><td>${z.transaction_count}</td><td>${fmt(z.total_amount)}</td></tr>
+      `).join('') : '<tr><td colspan="3" class="empty">No collections recorded yet.</td></tr>';
+    }
+  } catch (err) {
+    // keep showing the last figures
+  }
 }
 
 /* ---------- Server connection (Supabase) ---------- */
